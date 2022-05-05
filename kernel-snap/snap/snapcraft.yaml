@@ -193,6 +193,10 @@ parts:
       - meta/hooks/fde-setup
       - usr/bin/qseecomd
       - usr/lib
+    override-prime: |
+        snapcraftctl prime
+        chmod +x meta/hooks/fde-setup
+        chmod +x usr/bin/qseecomd
 
   bootimg:
     plugin: nil
