@@ -24,6 +24,11 @@ hooks:
     plugs:
     - tee
     - ion-memory-control
+    - ice-custom-devices
+
+plugs:
+  ice-custom-devices:
+    interface: custom-device
 
 apps:
   qseecomd:
@@ -34,6 +39,7 @@ apps:
       - tee
       - ion-memory-control
       - raw-volume
+      - scsi-generic
 
 parts:
   kernel:
@@ -45,15 +51,17 @@ parts:
     source: ${SNAPCRAFT_PROJECT_DIR}/../../../src/kernel/msm-4.14/
     kconfigflavour: "qcomm-debug"
     kconfigs:
-      - CONFIG_OF_OVERLAY=n
-      - CONFIG_I2C_DEMUX_PINCTRL=n
-      - CONFIG_OF_DYNAMIC=n
+      - CONFIG_IGB=n
+      - CONFIG_IGBVF=n
+      - CONFIG_PINCTRL_SX150X=n
+      - CONFIG_RTC_DRV_PCF2127=n
+      - CONFIG_IIO_ST_ACCEL_3AXIS=n
     kernel-with-firmware: false
     kernel-image-target: Image.gz-dtb
     kernel-compiler-parameters:
       - CC=clang
       - DTC_EXT=dtc
-    kernel-initrd-channel: edge
+    kernel-initrd-channel: beta/wendover
     kernel-initrd-compression: xz
     kernel-initrd-compression-options:
       - "-7"
@@ -179,7 +187,7 @@ parts:
       if [ -d ${SNAPCRAFT_PROJECT_DIR}/../../../prebuilts/ubuntu-fde-prime/ ]; then
           cp -r ${SNAPCRAFT_PROJECT_DIR}/../../../prebuilts/ubuntu-fde-prime/* ${SNAPCRAFT_PART_SRC}
       else
-        echo "KERNEL_FDE_HOOK_BUNDLE UNAVAILABLE, FDE functionality won't be included"
+        echo "Missing env SNAPDRAGON_KERNEL_FDE_HOOK_BUNDLE, FDE functionality won't be included"
       fi
     organize:
       lib/firmware/: firmware/
@@ -215,7 +223,7 @@ parts:
           --kernel_offset 0x8000 \
           --ramdisk_offset 0x1000000 \
           --tags_offset 0x100 \
-          --cmdline 'console=tty0 console=ttyMSM0,115200n8 panic=-1 clk_ignore_unused pd_ignore_unused snapd_lk_boot_disk=sde androidboot.hardware=qcom androidboot.memcg=1 video=vfb:640x400,bpp=32,memsize=3072000 androidboot.usbcontroller=a600000.dwc3 firmware_class.path=/lib/firmware/'
+          --cmdline 'console=tty0 console=ttyMSM0,115200n8 panic=-1 clk_ignore_unused pd_ignore_unused androidboot.hardware=qcom androidboot.memcg=1 video=vfb:640x400,bpp=32,memsize=3072000 androidboot.usbcontroller=a600000.dwc3 firmware_class.path=/lib/firmware/ systemd.log_target=console'
     prime:
       - -*
 

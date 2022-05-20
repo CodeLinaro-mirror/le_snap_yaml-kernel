@@ -84,6 +84,15 @@ The following kernel specific options are provided by this plugin:
       provide the core boot logic which comes from snappy Ubuntu Core
       OS snap. Include all modules you need for mounting rootfs here.
 
+    - kernel-initrd-configured-modules:
+      (array of string)
+      list of modules to be added to the initrd
+      /lib/modules-load.d/ubuntu-core-initramfs.conf config
+      to be automatically loaded.
+      Configured modules are atomatically added to the kernel-initrd-modules
+      If modules in question is not supported by the kernel, it's automatically
+      removed
+
     - kernel-initrd-firmware:
       (array of string)
       list of firmware files to be included in the initrd; these need to be
@@ -140,12 +149,16 @@ The following kernel specific options are provided by this plugin:
       During build it will be expanded to
       ${SNAPCRAFT_STAGE}/{initrd-addon}
       Default: none
+
+    - kernel-enable-zfs-support
+      (boolean; default: False)
+      use this flag to build in zfs support through extra ko modules
 """
 
 import click
-import logging
 import os
 import sys
+import re
 
 from snapcraft import ProjectOptions
 from typing import Any, Dict, List, Set
@@ -157,6 +170,7 @@ _compressor_options = {"gz": "-7", "lz4": "-l -9", "xz": "-7"}
 _INITRD_URL = "{base_url}/{snap_name}"
 _INITRD_SNAP_NAME = "uc-initrd"
 _INITRD_SNAP_FILE = "{snap_name}_{series}{flavour}_{architecture}.snap"
+_ZFS_URL = "https://github.com/openzfs/zfs"
 
 default_kernel_image_target = {
     "amd64": "bzImage",
@@ -166,6 +180,7 @@ default_kernel_image_target = {
     "powerpc": "uImage",
     "ppc64el": "vmlinux.strip",
     "s390x": "bzImage",
+    "riscv64": "Image",
 }
 
 required_generic = [
@@ -226,6 +241,7 @@ required_systemd = [
 
 required_boot = ["squashfs"]
 
+
 # class KernelPlugin(PluginV2):
 class PluginImpl(PluginV2):
     @classmethod
@@ -261,6 +277,13 @@ class PluginImpl(PluginV2):
                     "default": [],
                 },
                 "kernel-initrd-modules": {
+                    "type": "array",
+                    "minitems": 1,
+                    "uniqueItems": True,
+                    "items": {"type": "string"},
+                    "default": [],
+                },
+                "kernel-initrd-configured-modules": {
                     "type": "array",
                     "minitems": 1,
                     "uniqueItems": True,
@@ -331,6 +354,10 @@ class PluginImpl(PluginV2):
                     "items": {"type": "string"},
                     "default": [],
                 },
+                "kernel-enable-zfs-support": {
+                    "type": "boolean",
+                    "default": False,
+                },
             },
         }
 
@@ -344,7 +371,7 @@ class PluginImpl(PluginV2):
         self.make_cmd = ["make", "-j$(nproc)"]
         # we are building out of tree, configure paths
         self.make_cmd.append("-C")
-        self.make_cmd.append("$SNAPCRAFT_PART_SRC")
+        self.make_cmd.append("${KERNEL_SRC}")
         self.make_cmd.append("O=${SNAPCRAFT_PART_BUILD}")
 
         self._check_cross_compilation()
@@ -370,17 +397,17 @@ class PluginImpl(PluginV2):
             and not self.options.kernel_initrd_base_url
         ):
             click.echo(
-                "Warning: kernel-initrd-flavour is defined withut "
+                "Warning: kernel-initrd-flavour is defined without "
                 "kernel-initrd-base-url, it will be ignored!!"
             )
 
         if self.options.kernel_initrd_base_url:
             if self.options.kernel_initrd_flavour:
-                flavour = "-{}".format(self.options.kernel_initrd_flavour)
+                flavour = f"-{self.options.kernel_initrd_flavour}"
             else:
                 flavour = ""
         else:
-            flavour = "-{}".format(self.options.kernel_initrd_channel)
+            flavour = f"-{self.options.kernel_initrd_channel}".replace("/", "+")
 
         # determine type of initrd
         initrd_snap_file_name = _INITRD_SNAP_FILE.format(
@@ -407,9 +434,11 @@ class PluginImpl(PluginV2):
         # as work around check if we are cross building, to know what is
         # target arch
         self.target_arch = None
-        for arg in sys.argv:
-            if arg.startswith("--target-arch="):
-                self.target_arch = arg.split("=")[1]
+        for i in range(1, len(sys.argv)):
+            if sys.argv[i].startswith("--target-arch="):
+                self.target_arch = sys.argv[i].split("=")[1]
+            elif sys.argv[i].startswith("--target-arch"):
+                self.target_arch = sys.argv[i+1]
 
         if self.target_arch is None:
             # TDDO: there is bug in snapcraft, use uname
@@ -417,13 +446,15 @@ class PluginImpl(PluginV2):
             # self.target_arch = os.getenv("SNAP_ARCH")
             self.target_arch = ProjectOptions().deb_arch
 
-        click.echo("Target architecture: {}".format(self.target_arch))
+        click.echo(f"Target architecture: {self.target_arch}")
 
     def _get_kernel_architecture(self) -> None:
         if self.target_arch == "armhf":
             self.kernel_arch = "arm"
         elif self.target_arch == "arm64":
             self.kernel_arch = "arm64"
+        elif self.target_arch == "riscv64":
+            self.kernel_arch = "riscv"
         elif self.target_arch == "amd64":
             self.kernel_arch = "x86"
         else:
@@ -434,6 +465,8 @@ class PluginImpl(PluginV2):
             self.deb_arch = "armhf"
         elif self.target_arch == "arm64":
             self.deb_arch = "arm64"
+        elif self.target_arch == "riscv64":
+            self.deb_arch = "riscv64"
         elif self.target_arch == "amd64":
             self.deb_arch = "amd64"
         else:
@@ -442,8 +475,8 @@ class PluginImpl(PluginV2):
     def _check_cross_compilation(self) -> None:
         host_arch = os.getenv("SNAP_ARCH")
         if host_arch != self.target_arch:
-            click.echo("Configuring cross build to {}".format(self.kernel_arch))
-            self.make_cmd.append("ARCH={}".format(self.kernel_arch))
+            click.echo(f"Configuring cross build to {self.kernel_arch}")
+            self.make_cmd.append(f"ARCH={self.kernel_arch}")
             self.make_cmd.append("CROSS_COMPILE=${SNAPCRAFT_ARCH_TRIPLET}-")
 
     def _set_kernel_targets(self) -> None:
@@ -460,17 +493,17 @@ class PluginImpl(PluginV2):
             "INSTALL_MOD_STRIP=1",
             "INSTALL_MOD_PATH=${SNAPCRAFT_PART_INSTALL}",
         ]
-        self.dtbs = ["{}.dtb".format(i) for i in self.options.kernel_device_trees]
+        self.dtbs = [f"{i}.dtb" for i in self.options.kernel_device_trees]
         if self.dtbs:
             self.make_targets.extend(self.dtbs)
-        elif self.kernel_arch == "arm" or self.kernel_arch == "arm64":
+        elif self.kernel_arch in ("arm", "arm64", "riscv64"):
             self.make_targets.append("dtbs")
             self.make_install_targets.extend(
                 ["dtbs_install", "INSTALL_DTBS_PATH=${SNAPCRAFT_PART_INSTALL}/dtbs"]
             )
         self.make_install_targets.extend(self._get_fw_install_targets())
 
-    def _get_fw_install_targets(self) -> str:
+    def _get_fw_install_targets(self) -> List[str]:
         if not self.options.kernel_with_firmware:
             return []
 
@@ -497,9 +530,21 @@ class PluginImpl(PluginV2):
             " ".join(['\tlocal found=""']),
             " ".join(["\tfor f in $(ls ${1}/${2})"]),
             " ".join(["\tdo"]),
+            " ".join(['\t\tif [[ -L "${f}" ]]; then']),
             " ".join(
                 [
-                    "\t\tlocal rel_path=$(",
+                    "\t\t\tlocal rel_path=$(",
+                    "realpath",
+                    "--no-symlinks",
+                    "--relative-to=${1}",
+                    "${f}",
+                    ")",
+                ]
+            ),
+            " ".join(["\t\telse"]),
+            " ".join(
+                [
+                    "\t\t\tlocal rel_path=$(",
                     "realpath",
                     "-se",
                     "--relative-to=${1}",
@@ -507,6 +552,7 @@ class PluginImpl(PluginV2):
                     ")",
                 ]
             ),
+            " ".join(["\t\tfi"]),
             " ".join(["\t\tlocal dir_path=$(dirname ${rel_path})"]),
             " ".join(["\t\tmkdir -p ${3}/${dir_path}"]),
             " ".join(['\t\techo "installing ${f} to ${3}/${dir_path}"']),
@@ -541,18 +587,14 @@ class PluginImpl(PluginV2):
                 " ".join(['\techo "Downloading vanilla initrd from snap store"']),
                 " ".join(
                     [
-                        "UBUNTU_STORE_ARCH={arch}".format(arch=self.initrd_arch),
+                        f"UBUNTU_STORE_ARCH={self.initrd_arch}",
                         "snap",
                         "download",
                         "uc-initrd",
                         "--channel",
-                        "{}/{}".format(
-                            self.uc_series, self.options.kernel_initrd_channel
-                        ),
+                        f"{self.uc_series}/{self.options.kernel_initrd_channel}",
                         "--basename",
-                        "$(basename {} | cut -f1 -d'.')".format(
-                            self.vanilla_initrd_snap
-                        ),
+                        f"$(basename {self.vanilla_initrd_snap} | cut -f1 -d'.')",
                     ]
                 ),
             ]
@@ -563,11 +605,34 @@ class PluginImpl(PluginV2):
             # assume we are re-running build
             " ".join(
                 [
-                    "if [ ! -e {} ]; then".format(self.vanilla_initrd_snap),
+                    f"if [ ! -e {self.vanilla_initrd_snap} ]; then",
                 ]
             ),
             *cmd_download_initrd,
             " ".join(["fi"]),
+        ]
+
+    def _clone_zfs_cmd(self) -> List[str]:
+        # clone zfs if needed
+        if self.options.kernel_enable_zfs_support:
+            return [
+                " ".join(["if [ ! -d ${SNAPCRAFT_PART_BUILD}/zfs ]; then"]),
+                " ".join(['\techo "clonning zfs..."']),
+                " ".join(
+                    [
+                        "\tgit",
+                        "clone",
+                        "--depth=1",
+                        _ZFS_URL,
+                        "${SNAPCRAFT_PART_BUILD}/zfs",
+                        "-b",
+                        "master",
+                    ]
+                ),
+                " ".join(["fi"]),
+            ]
+        return [
+            " ".join(['echo "zfs is not enabled"']),
         ]
 
     def _unpack_generic_initrd_cmd(self) -> List[str]:
@@ -633,13 +698,18 @@ class PluginImpl(PluginV2):
             " ".join(['install_modules=""']),
             " ".join(['echo "Gathering module dependencies..."']),
             " ".join(
-                ["for m in {}".format(" ".join(self.options.kernel_initrd_modules))]
+                [
+                    "for",
+                    "m",
+                    "in",
+                    f"{' '.join(self.options.kernel_initrd_modules)} {' '.join(self.options.kernel_initrd_configured_modules)}",
+                ]
             ),
             " ".join(["do"]),
             " ".join(
                 [
                     '\tinstall_modules="${install_modules}',
-                    "$(" "modprobe",
+                    "$(modprobe",
                     "-n",
                     "-q",
                     "--show-depends",
@@ -669,9 +739,9 @@ class PluginImpl(PluginV2):
                     [
                         "\tlink_files",
                         "${SNAPCRAFT_PART_INSTALL}",
-                        "$(" "realpath",
+                        "$(realpath",
                         "--relative-to=${SNAPCRAFT_PART_INSTALL}",
-                        "${m}" ")",
+                        "${m})",
                         "${initrd_unpacked_path_main}",
                     ]
                 ),
@@ -685,7 +755,17 @@ class PluginImpl(PluginV2):
                 " ".join(['echo "Rebuild modules dep list in initrd..."']),
                 " ".join(
                     [
-                        "if [ -e ${initrd_unpacked_path_main}/lib/modules/${KERNEL_RELEASE} ]; then"
+                        "if [ -d ${initrd_unpacked_path_main}/lib/modules/${KERNEL_RELEASE} ]; then"
+                    ]
+                ),
+                " ".join(
+                    [
+                        "\tcp ${SNAPCRAFT_PART_INSTALL}/lib/modules/${KERNEL_RELEASE}/modules.order ${initrd_unpacked_path_main}/lib/modules/${KERNEL_RELEASE}"
+                    ]
+                ),
+                " ".join(
+                    [
+                        "\tcp ${SNAPCRAFT_PART_INSTALL}/lib/modules/${KERNEL_RELEASE}/modules.builtin ${initrd_unpacked_path_main}/lib/modules/${KERNEL_RELEASE}"
                     ]
                 ),
                 " ".join(
@@ -697,6 +777,43 @@ class PluginImpl(PluginV2):
                     ]
                 ),
                 " ".join(["fi"]),
+                " ".join([""]),
+            ]
+        )
+
+        cmd_install_modules.extend(
+            [
+                " ".join(
+                    [
+                        'echo "Configuring ubuntu-core-initramfs.conf with supported modules"'
+                    ]
+                ),
+                " ".join(
+                    ['echo "If modules is not included in initrd, do not include it"']
+                ),
+                " ".join(
+                    [
+                        "initramfs_conf=${initrd_unpacked_path_main}/usr/lib/modules-load.d/ubuntu-core-initramfs.conf"
+                    ]
+                ),
+                " ".join(['echo "# configures modules" > ${initramfs_conf}']),
+                " ".join(
+                    [
+                        f"for m in {' '.join(self.options.kernel_initrd_configured_modules)}",
+                    ]
+                ),
+                " ".join(["do"]),
+                " ".join(
+                    [
+                        "\tif [",
+                        "-n",
+                        '"$(modprobe -n -q --show-depends -d ${initrd_unpacked_path_main} -S "${KERNEL_RELEASE}" ${m})"',
+                        "]; then",
+                    ]
+                ),
+                " ".join(["\t\techo ${m} >> ${initramfs_conf}"]),
+                " ".join(["\tfi"]),
+                " ".join(["done"]),
             ]
         )
 
@@ -704,7 +821,7 @@ class PluginImpl(PluginV2):
         cmd_copy_initrd_overlay = [
             " ".join(['echo "Installing initrd overlay..."']),
             " ".join(
-                ["for f in {}".format(" ".join(self.options.kernel_initrd_firmware))]
+                [f"for f in {' '.join(self.options.kernel_initrd_firmware)}"]
             ),
             " ".join(["do"]),
             # firmware can be from kernel build or from stage
@@ -745,7 +862,7 @@ class PluginImpl(PluginV2):
                         [
                             "link_files",
                             "${SNAPCRAFT_STAGE}",
-                            "{}".format(self.options.kernel_initrd_overlay),
+                            f"{self.options.kernel_initrd_overlay}",
                             "${initrd_unpacked_path_main}",
                         ]
                     ),
@@ -758,7 +875,7 @@ class PluginImpl(PluginV2):
                 " ".join([""]),
                 " ".join(['echo "Installing initrd addons..."']),
                 " ".join(
-                    ["for a in {}".format(" ".join(self.options.kernel_initrd_addons))]
+                    [f"for a in {' '.join(self.options.kernel_initrd_addons)}"]
                 ),
                 " ".join(["do"]),
                 " ".join(
@@ -797,7 +914,7 @@ class PluginImpl(PluginV2):
                 " ".join(["\tcd ${INITRD_STAGING}/early"]),
                 " ".join(
                     [
-                        "\t" "find . | cpio --create --format=newc --owner=0:0 > ",
+                        "\tfind . | cpio --create --format=newc --owner=0:0 > ",
                         "${SNAPCRAFT_PART_INSTALL}/initrd.img-${KERNEL_RELEASE}",
                     ]
                 ),
@@ -812,7 +929,7 @@ class PluginImpl(PluginV2):
                 " ".join(
                     [
                         "find . | cpio --create --format=newc --owner=0:0 | ",
-                        "{} >> ".format(self._compression_cmd()),
+                        f"{self._compression_cmd()} >> ",
                         "${SNAPCRAFT_PART_INSTALL}/initrd.img-${KERNEL_RELEASE}",
                     ]
                 ),
@@ -847,12 +964,12 @@ class PluginImpl(PluginV2):
         options = ""
         if self.options.kernel_initrd_compression_options:
             for opt in self.options.kernel_initrd_compression_options:
-                options = "{} {}".format(options, opt)
+                options = f"{options} {opt}"
         else:
             options = _compressor_options[self.options.kernel_initrd_compression]
 
-        cmd = "{} {}".format(compressor, options)
-        click.echo("Using initrd compressions command: {!r}".format(cmd))
+        cmd = f"{compressor} {options}"
+        click.echo(f"Using initrd compressions command: {cmd!r}")
         return cmd
 
     def _parse_kernel_release_cmd(self) -> List[str]:
@@ -926,13 +1043,20 @@ class PluginImpl(PluginV2):
             " ".join(["mkdir -p ${SNAPCRAFT_PART_INSTALL}/dtbs"]),
         ]
         for dtb in self.dtbs:
+            # Strip any subdirectories
+            subdir_index = dtb.rfind("/")
+            if subdir_index > 0:
+                install_dtb = dtb[subdir_index + 1:]
+            else:
+                install_dtb = dtb
+
             cmd.extend(
                 [
                     " ".join(
                         [
                             "ln -f",
-                            "${KERNEL_BUILD_ARCH_DIR}/dts/{}".format(dtb),
-                            "${SNAPCRAFT_PART_INSTALL}/dtbs/{}".format(dtb),
+                            f"${{KERNEL_BUILD_ARCH_DIR}}/dts/{dtb}",
+                            f"${{SNAPCRAFT_PART_INSTALL}}/dtbs/{install_dtb}",
                         ]
                     ),
                 ]
@@ -941,26 +1065,26 @@ class PluginImpl(PluginV2):
 
     def _assemble_ubuntu_config_cmd(self) -> List[str]:
         flavour = self.options.kconfigflavour
-        click.echo("Using ubuntu config flavour {}".format(flavour))
+        click.echo(f"Using ubuntu config flavour {flavour}")
         cmd = [
             " ".join(['\techo "Assembling Ubuntu config..."']),
             " ".join(
                 [
                     "\t"
-                    "branch=$(cat ${SNAPCRAFT_PART_SRC}/debian/debian.env | awk -F '.' '{print $2}')",
+                    "branch=$(cut -d'.' -f 2- < ${KERNEL_SRC}/debian/debian.env)",
                 ]
             ),
-            " ".join(["\tbaseconfigdir=${SNAPCRAFT_PART_SRC}/debian.${branch}/config"]),
+            " ".join(["\tbaseconfigdir=${KERNEL_SRC}/debian.${branch}/config"]),
             " ".join(
                 [
-                    "\tarchconfigdir=${SNAPCRAFT_PART_SRC}/debian.${branch}/config/${DEB_ARCH}"
+                    "\tarchconfigdir=${KERNEL_SRC}/debian.${branch}/config/${DEB_ARCH}"
                 ]
             ),
             " ".join(["\tcommonconfig=${baseconfigdir}/config.common.ports"]),
             " ".join(["\tubuntuconfig=${baseconfigdir}/config.common.ubuntu"]),
             " ".join(["\tarchconfig=${archconfigdir}/config.common.${DEB_ARCH}"]),
             " ".join(
-                ["\tflavourconfig=${{archconfigdir}}/config.flavour.{}".format(flavour)]
+                [f"\tflavourconfig=${{archconfigdir}}/config.flavour.{flavour}"]
             ),
             " ".join(
                 [
@@ -988,15 +1112,13 @@ class PluginImpl(PluginV2):
         # elif kconfigflavour is provided, assemble the ubuntu.flavour config
         # otherwise use defconfig to seed the base config
         if self.options.kconfigfile:
-            # This file gets modified, no hard links here
-            file_utils.copy(self.options.kconfigfile, config_path)
             cmd.extend(
                 [
                     " ".join(
                         [
                             "\t",
                             "cp",
-                            "{}".format(self.options.kconfigfile),
+                            f"{self.options.kconfigfile}",
                             "${SNAPCRAFT_PART_BUILD}/.config",
                         ]
                     ),
@@ -1040,7 +1162,7 @@ class PluginImpl(PluginV2):
             " ".join(['echo "Appling extra config...."']),
             " ".join(
                 [
-                    "echo '{}'".format(config),
+                    f"echo '{config}'",
                     ">",
                     "${SNAPCRAFT_PART_BUILD}/.config_snap",
                 ]
@@ -1055,7 +1177,7 @@ class PluginImpl(PluginV2):
             ),
             " ".join(
                 [
-                    "echo '{}'".format(config),
+                    f"echo '{config}'",
                     ">>",
                     "${SNAPCRAFT_PART_BUILD}/.config_snap",
                 ]
@@ -1077,9 +1199,9 @@ class PluginImpl(PluginV2):
             " ".join(['echo "Remaking oldconfig...."']),
             " ".join(
                 [
-                    "bash -c '" 'yes ""',
+                    "bash -c ' yes \"\"",
                     "|| true'",
-                    "| {} oldconfig".format(" ".join(make_cmd)),
+                    f"| {' '.join(make_cmd)} oldconfig",
                 ]
             ),
         ]
@@ -1108,17 +1230,17 @@ class PluginImpl(PluginV2):
             ),
         ]
 
-    def check_new_config(config_path: str):
+    def check_new_config(self, config_path: str):
         click.echo("Checking created config...")
-        builtin, modules = _do_parse_config(config_path)
-        _do_check_config(builtin, modules)
-        _do_check_initrd(builtin, modules)
+        builtin, modules = self._do_parse_config(config_path)
+        self._do_check_config(builtin, modules)
+        self._do_check_initrd(builtin, modules)
 
-    def _do_parse_config(config_path: str):
+    def _do_parse_config(self, config_path: str):
         builtin = []
         modules = []
         # tokenize .config and store options in builtin[] or modules[]
-        with open(config_path) as f:
+        with open(config_path, encoding="utf8") as f:
             for line in f:
                 tok = line.strip().split("=")
                 items = len(tok)
@@ -1131,7 +1253,7 @@ class PluginImpl(PluginV2):
                         modules.append(opt)
         return builtin, modules
 
-    def _do_check_config(builtin: List[str], modules: List[str]):
+    def _do_check_config(self, builtin: List[str], modules: List[str]):
         # check the resulting .config has all the necessary options
         msg = (
             "**** WARNING **** WARNING **** WARNING **** WARNING ****\n"
@@ -1146,26 +1268,23 @@ class PluginImpl(PluginV2):
         missing = []
 
         for code in required_opts:
-            opt = "CONFIG_{}".format(code)
-            if opt in builtin:
+            opt = f"CONFIG_{code}"
+            if opt in builtin or opt in modules:
                 continue
-            elif opt in modules:
-                continue
-            else:
-                missing.append(opt)
+            missing.append(opt)
 
         if missing:
-            warn = "\n{}\n".format(msg)
+            warn = f"\n{msg}\n"
             for opt in missing:
                 note = ""
                 if opt == "CONFIG_CC_STACKPROTECTOR_STRONG":
                     note = "(4.1.x and later versions only)"
                 elif opt == "CONFIG_DEVPTS_MULTIPLE_INSTANCES":
                     note = "(4.8.x and earlier versions only)"
-                warn += "{} {}\n".format(opt, note)
+                warn += f"{opt} {note}\n"
             click.echo(warn)
 
-    def _do_check_initrd(builtin: List[str], modules: List[str]):
+    def _do_check_initrd(self, builtin: List[str], modules: List[str]):
         # check all required_boot[] items are either builtin or part of initrd
         msg = (
             "**** WARNING **** WARNING **** WARNING **** WARNING ****\n"
@@ -1176,24 +1295,20 @@ class PluginImpl(PluginV2):
         missing = []
 
         for code in required_boot:
-            opt = "CONFIG_{}".format(code.upper())
+            opt = f"CONFIG_{code.upper()}"
             if opt in builtin:
                 continue
-            elif opt in modules:
-                if code in self.options.kernel_initrd_modules:
-                    continue
-                else:
-                    missing.append(opt)
-            else:
-                missing.append(opt)
+            if opt in modules and code in self.options.kernel_initrd_modules:
+                continue
+            missing.append(opt)
 
         if missing:
-            warn = "\n{}\n".format(msg)
+            warn = f"\n{msg}\n"
             for opt in missing:
-                warn += "{}\n".format(opt)
+                warn += f"{opt}\n"
             click.echo(warn)
 
-    def _clean_old_build_cmd(self) -> Set[str]:
+    def _clean_old_build_cmd(self) -> List[str]:
         return [
             " ".join([""]),
             " ".join(['echo "Cleaning previous build first..."']),
@@ -1206,14 +1321,14 @@ class PluginImpl(PluginV2):
             ),
             " ".join(
                 [
-                    "[ -e ${SNAPCRAFT_PART_INSTALL}/lib/modules ]",
+                    "[ -L ${SNAPCRAFT_PART_INSTALL}/lib/modules ]",
                     "&&",
                     "rm -rf ${SNAPCRAFT_PART_INSTALL}/lib/modules",
                 ]
             ),
         ]
 
-    def _arrange_install_dir_cmd(self) -> Set[str]:
+    def _arrange_install_dir_cmd(self) -> List[str]:
         return [
             " ".join([""]),
             " ".join(['echo "Finalizing install directory..."']),
@@ -1264,7 +1379,7 @@ class PluginImpl(PluginV2):
             ),
         ]
 
-    def _install_config_cmd(self) -> Set[str]:
+    def _install_config_cmd(self) -> List[str]:
         # install .config as config-$version
         return [
             " ".join([""]),
@@ -1286,13 +1401,13 @@ class PluginImpl(PluginV2):
             if self.options.kernel_compiler != "clang":
                 click.echo("Only other 'supported' compiler is clang")
                 click.echo("hopefully you know what you are doing")
-            self.make_cmd.append('CC="{}"'.format(self.options.kernel_compiler))
+            self.make_cmd.append(f"CC=\"{self.options.kernel_compiler}\"")
         if self.options.kernel_compiler_parameters:
             for opt in self.options.kernel_compiler_parameters:
-                self.make_cmd.append("{}".format(opt))
+                self.make_cmd.append(str(opt))
 
-    def _make_efi_cmd(self) -> Set[str]:
-        kernel_f = "${KERNEL_IMAGE_TARGET}-${KERNEL_RELEASE}"
+    def _make_efi_cmd(self) -> List[str]:
+        # kernel_f = "${KERNEL_IMAGE_TARGET}-${KERNEL_RELEASE}"
         kernel_p = "${SNAPCRAFT_PART_INSTALL}/${KERNEL_IMAGE_TARGET}-${KERNEL_RELEASE}"
         initrd_p = "${SNAPCRAFT_PART_INSTALL}/initrd.img"
         efi_img_p = "${SNAPCRAFT_PART_INSTALL}/kernel.efi"
@@ -1303,14 +1418,14 @@ class PluginImpl(PluginV2):
                 [
                     "objcopy",
                     "--add-section",
-                    ".linux={}".format(kernel_p),
+                    f".linux={kernel_p}",
                     "--change-section-vma",
                     ".linux=0x40000",
                     "--add-section",
-                    ".initrd={}".format(initrd_p),
+                    f".initrd={initrd_p}",
                     "--change-section-vma",
                     ".initrd=0x3000000",
-                    "/usr/lib/systemd/boot/efi/linux{}.efi.stub".format(arch),
+                    f"/usr/lib/systemd/boot/efi/linux{arch}.efi.stub",
                     efi_img_p,
                 ]
             ),
@@ -1331,6 +1446,14 @@ class PluginImpl(PluginV2):
             "lz4",
             "curl",
         }
+        if self.options.kernel_enable_zfs_support:
+            build_packages |= {
+                "autoconf",
+                "automake",
+                "libblkid-dev",
+                "libtool",
+                "python3",
+            }
         return build_packages
 
     def get_build_environment(self) -> Dict[str, str]:
@@ -1353,7 +1476,7 @@ class PluginImpl(PluginV2):
                 custom_path = "{}{}:".format(
                     os.path.join("${SNAPCRAFT_STAGE}", p), custom_path
                 )
-            env["PATH"] = ("{}:$PATH".format(self.custom_path),)
+            env["PATH"] = (f"{self.custom_path}:$PATH")
 
         if "MAKEFLAGS" in os.environ:
             makeflags = re.sub(r"-I[\S]*", "", os.environ["MAKEFLAGS"])
@@ -1361,13 +1484,13 @@ class PluginImpl(PluginV2):
 
         return env
 
-    def _get_build_command(self) -> Set[str]:
+    def _get_build_command(self) -> List[str]:
         return [
             " ".join(['echo "Building kernel..."']),
             " ".join(self.make_cmd + self.make_targets),
         ]
 
-    def _get_post_install_cmd(self) -> Set[str]:
+    def _get_post_install_cmd(self) -> List[str]:
         return [
             " ".join(["\n"]),
             *self._parse_kernel_release_cmd(),
@@ -1382,7 +1505,7 @@ class PluginImpl(PluginV2):
             " ".join([""]),
         ]
 
-    def _get_install_command(self) -> Set[str]:
+    def _get_install_command(self) -> List[str]:
         # install to installdir
         cmd = [
             " ".join(['echo "Installing kernel build..."']),
@@ -1409,16 +1532,70 @@ class PluginImpl(PluginV2):
 
         return cmd
 
+    def _get_zfs_build_commands(self) -> List[str]:
+        # include zfs build steps if required
+        if self.options.kernel_enable_zfs_support:
+            return [
+                " ".join(['echo "Building zfs modules..."']),
+                " ".join(
+                    [
+                        "cd",
+                        "${SNAPCRAFT_PART_BUILD}/zfs",
+                    ]
+                ),
+                " ".join(["./autogen.sh"]),
+                " ".join(
+                    [
+                        "./configure",
+                        "--with-linux=${KERNEL_SRC}",
+                        "--with-linux-obj=${SNAPCRAFT_PART_BUILD}",
+                        "--with-config=kernel",
+                    ]
+                ),
+                " ".join(["make -j$(nproc)"]),
+                " ".join(
+                    [
+                        "make",
+                        "install",
+                        "DESTDIR=${SNAPCRAFT_PART_INSTALL}/zfs",
+                    ]
+                ),
+                " ".join(['release_version="$(ls ${SNAPCRAFT_PART_INSTALL}/modules)"']),
+                " ".join(
+                    [
+                        "mv",
+                        "${SNAPCRAFT_PART_INSTALL}/zfs/lib/modules/${release_version}/extra",
+                        "${SNAPCRAFT_PART_INSTALL}/modules/${release_version}",
+                    ]
+                ),
+                " ".join(
+                    [
+                        "rm",
+                        "-rf",
+                        "${SNAPCRAFT_PART_INSTALL}/zfs",
+                    ]
+                ),
+                " ".join(['echo "Rebuilding module dependencies"']),
+                " ".join(["depmod -b ${SNAPCRAFT_PART_INSTALL} ${release_version}"]),
+            ]
+        return [
+            " ".join(['echo "Not building zfs modules"']),
+        ]
+
     def get_build_commands(self) -> List[str]:
         click.echo("Getting build commands...")
         self._configure_compiler()
+        # kernel source can be either SNAPCRAFT_PART_SRC or SNAPCRAFT_PROJECT_DIR
         return [
+            " ".join(['[ -d ${SNAPCRAFT_PART_SRC}/kernel ] && KERNEL_SRC=${SNAPCRAFT_PART_SRC} || KERNEL_SRC=${SNAPCRAFT_PROJECT_DIR}']),
             " ".join(['echo "PATH=$PATH"']),
-            " ".join(['echo "SNAPCRAFT_PART_SRC=$SNAPCRAFT_PART_SRC"']),
+            " ".join(['echo "KERNEL_SRC=${KERNEL_SRC}"']),
             " ".join([""]),
             *self._link_files_fnc_cmd(),
             " ".join([""]),
             *self._download_generic_initrd_cmd(),
+            " ".join([""]),
+            *self._clone_zfs_cmd(),
             " ".join([""]),
             *self._clean_old_build_cmd(),
             " ".join(["\n"]),
@@ -1429,6 +1606,8 @@ class PluginImpl(PluginV2):
             *self._get_build_command(),
             " ".join(["\n"]),
             *self._get_install_command(),
+            " ".join(["\n"]),
+            *self._get_zfs_build_commands(),
             " ".join(["\n"]),
             " ".join(['echo "Kernel build finished!"']),
         ]
