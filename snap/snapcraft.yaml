@@ -17,7 +17,10 @@ parts:
     after:
       - firmware
     plugin: x-kernel
+    source: https://git.launchpad.net/~ubuntu-cervinia/+git/linux-kernel
     source-type: git
+    source-depth: 1
+    source-branch: dev-5.15
     kdefconfig: [ "snappy_defconfig" ]
     kernel-with-firmware: false
     kernel-image-target: Image.gz
