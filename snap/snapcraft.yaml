@@ -7,8 +7,8 @@ type: kernel
 adopt-info: kernel
 
 architectures:
-  - build-on: [arm64, amd64]
-    run-on: arm64
+  - build-on: [amd64, arm64]
+    run-on: [arm64]
 
 build-base: core20
 
@@ -18,12 +18,11 @@ parts:
       - firmware
     plugin: x-kernel
     source: https://git.launchpad.net/~ubuntu-cervinia/+git/linux-kernel
+    kconfigflavour: "iot"
     source-type: git
     source-depth: 1
     source-branch: dev-5.15
-    kdefconfig: [ "snappy_defconfig" ]
     kernel-with-firmware: false
-    kernel-image-target: Image.gz
     kernel-enable-zfs-support: true
     kernel-initrd-compression: lz4
     kernel-initrd-modules:
@@ -35,10 +34,11 @@ parts:
       - libarc4
     kconfigs:
       - CONFIG_DEBUG_INFO=n
+      - CONFIG_SYSTEM_TRUSTED_KEYS=""
+      - CONFIG_SYSTEM_REVOCATION_KEYS=""
     override-build: |
       snapcraftctl build
-      kernel_version="$(git --git-dir=${SNAPCRAFT_PART_SRC}/.git describe --tags  | cut -c 14-)"
-      snapcraftctl set-version ${kernel_version}
+      snapcraftctl set-version $(dpkg-parsechangelog -l ${SNAPCRAFT_PART_SRC}/debian.iot/changelog -S version)
     override-prime: |
       snapcraftctl prime
       ${SNAPCRAFT_STAGE}/trim-firmware ${SNAPCRAFT_PRIME}
