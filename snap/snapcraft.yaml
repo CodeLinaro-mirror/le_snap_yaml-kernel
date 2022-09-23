@@ -16,6 +16,7 @@ parts:
   kernel:
     after:
       - firmware
+      - firmware-custom
     plugin: x-kernel
     source: https://git.launchpad.net/~ubuntu-cervinia/+git/linux-kernel
     kconfigflavour: "iot"
@@ -88,6 +89,24 @@ parts:
       lib/firmware: firmware
     prime:
       - firmware
+
+  firmware-custom:
+    plugin: nil
+    override-pull: |
+      # allow custom source definition
+      if [ -n "${SNAPDRAGON_KERNEL_SNAP_FIRMWARE:-}" ]; then
+        if [ -d ${SNAPDRAGON_KERNEL_SNAP_FIRMWARE} ]; then
+          cp -r ${SNAPDRAGON_KERNEL_SNAP_FIRMWARE}/* ${SNAPCRAFT_PART_SRC}
+        else
+          git clone --depth 1 ${SNAPDRAGON_KERNEL_SNAP_FIRMWARE} ${SNAPCRAFT_PART_SRC}
+        fi
+      else
+        echo "Missing env SNAPDRAGON_KERNEL_SNAP_FIRMWARE no custom firmware will be included"
+        touch no-snapdragon-kernel-snap-firmware
+      fi
+    override-build: |
+      mkdir ${SNAPCRAFT_PART_INSTALL}/firmware
+      cp -r * ${SNAPCRAFT_PART_INSTALL}/firmware
 
   signing-test-keys:
     plugin: dump
