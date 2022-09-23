@@ -40,9 +40,6 @@ parts:
     override-build: |
       snapcraftctl build
       snapcraftctl set-version $(dpkg-parsechangelog -l ${SNAPCRAFT_PART_SRC}/debian.iot/changelog -S version)
-    override-prime: |
-      snapcraftctl prime
-      ${SNAPCRAFT_STAGE}/trim-firmware ${SNAPCRAFT_PRIME}
     stage:
       - dtbs
       - System.map-*
@@ -78,17 +75,41 @@ parts:
       - boot.img
 
   firmware:
-    plugin: dump
-    source: https://git.launchpad.net/~canonical-kernel-snaps/+git/kernel-snaps-uc22
-    source-type: git
-    source-branch: main
+    plugin: nil
     stage-packages:
       - linux-firmware
       - wireless-regdb
+    stage:
+      - -firmware/amd
+      - -firmware/amdgpu
+      - -firmware/asihpi
+      - -firmware/cavium
+      - -firmware/cxgb3
+      - -firmware/cxgb4
+      - -firmware/dpaa2
+      - -firmware/i915
+      - -firmware/imx
+      - -firmware/intel
+      - -firmware/iwlwifi-*
+      - -firmware/liquidio
+      - -firmware/matrox
+      - -firmware/mellanox
+      - -firmware/mrvl
+      - -firmware/netronome
+      - -firmware/nvidia
+      - -firmware/qed
+      - -firmware/radeon
+      - -firmware/rockchip
+      - -firmware/ath10k/QCA9377/hw1.0/firmware-5.bin
+      - -firmware/ath3k-1.fw
+      - -firmware/qca/htbtfw20.tlv
+      - -firmware/qcom/sdm845
+      - -firmware/qcom/venus*
     organize:
       lib/firmware: firmware
     prime:
-      - firmware
+      - -usr
+      - -lib
 
   firmware-custom:
     plugin: nil
