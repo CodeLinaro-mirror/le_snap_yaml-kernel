@@ -126,8 +126,8 @@ parts:
         touch no-snapdragon-kernel-snap-firmware
       fi
     override-build: |
-      mkdir ${SNAPCRAFT_PART_INSTALL}/firmware
-      cp -r * ${SNAPCRAFT_PART_INSTALL}/firmware
+      mkdir ${SNAPCRAFT_PART_INSTALL}/firmware/qcom/sa8155p
+      cp -r * ${SNAPCRAFT_PART_INSTALL}/firmware/qcom/sa8155p
 
   signing-test-keys:
     plugin: dump
