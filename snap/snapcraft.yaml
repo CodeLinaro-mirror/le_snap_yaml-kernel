@@ -158,6 +158,7 @@ build-packages:
     - bison
     - wget
     - gcc-aarch64-linux-gnu
+    - linux-libc-dev
 
 package-repositories:
     - type: apt
