@@ -8,23 +8,32 @@ adopt-info: kernel
 
 architectures:
   - build-on: [amd64, arm64]
-    run-on: [arm64]
+    build-for: [arm64]
 
-build-base: core20
+build-base: core22
 
 parts:
   kernel:
     after:
       - firmware
-    plugin: x-kernel
+      - cryptsetup
+      - fde-helper
+    plugin: kernel
     source: https://git.launchpad.net/~ubuntu-cervinia/+git/linux-kernel
-    kconfigflavour: "iot"
+    kernel-kconfigflavour: "iot"
     source-type: git
     source-depth: 1
-    source-branch: dev-5.15
+    source-tag: Ubuntu-iot-5.15.0-1004.7
     kernel-with-firmware: false
+    kernel-image-target: Image.gz
     kernel-enable-zfs-support: true
-    kernel-initrd-compression: lz4
+    kernel-initrd-compression: zstd
+    kernel-initrd-stage-firmware: true
+    kernel-initrd-addons:
+      - usr/bin/fde-reveal-key
+      - usr/sbin/cryptsetup*
+      - usr/lib/${CRAFT_ARCH_TRIPLET}/libcryptsetup.so*
+      - usr/lib/${CRAFT_ARCH_TRIPLET}/cryptsetup/libcryptsetup-token-ssh.so
     kernel-initrd-modules:
       - atl1c
       - qcom-emac
@@ -32,16 +41,15 @@ parts:
       - slimbus
       - xhci-hcd
       - libarc4
-    kconfigs:
-      - CONFIG_DEBUG_INFO=n
+    kernel-kconfigs:
       - CONFIG_SYSTEM_TRUSTED_KEYS=""
       - CONFIG_SYSTEM_REVOCATION_KEYS=""
     override-build: |
-      snapcraftctl build
-      snapcraftctl set-version $(dpkg-parsechangelog -l ${SNAPCRAFT_PART_SRC}/debian.iot/changelog -S version)
+      craftctl default
+      craftctl set version=$(dpkg-parsechangelog -l ${SNAPCRAFT_PART_SRC}/debian.iot/changelog -S version)
     override-prime: |
-      snapcraftctl prime
-      ${SNAPCRAFT_STAGE}/trim-firmware ${SNAPCRAFT_PRIME}
+      craftctl default
+      ${CRAFT_STAGE}/trim-firmware ${CRAFT_PRIME}
     stage:
       - dtbs
       - System.map-*
@@ -148,6 +156,48 @@ parts:
       dd if=${BOOT_IMG}.sig of=${BOOT_IMG}.sig.padded conv=notrunc
       cat ${SNAPCRAFT_STAGE}/${BOOT_IMG}.nonsecure ${BOOT_IMG}.sig.padded > ${SNAPCRAFT_PART_INSTALL}/${BOOT_IMG}
 
+  cryptsetup:
+    source: https://github.com/chrisccoulson/cryptsetup.git
+    source-type: git
+    source-branch: ice-wip
+    plugin: autotools
+    autotools-configure-parameters:
+      - --host ${CRAFT_ARCH_TRIPLET}
+      - --prefix=/usr
+      - --libdir=/usr/lib/${CRAFT_ARCH_TRIPLET}
+    stage:
+      - -"usr/include"
+      - -"usr/lib/*.la"
+      - -"usr/lib/*/*.la"
+      - -"usr/lib/*/pkgconfig"
+      - -"usr/lib/*/tmpfiles.d"
+      - -"usr/share"
+    prime:
+      - -"*"
+
+  fde-helper:
+    source: https://git.launchpad.net/~ondrak/+git/optee-uc-fde
+    source-type: git
+    source-branch: dummy-fde-hook
+    plugin: nil
+    override-build: |
+      export CROSS_COMPILE="${CRAFT_ARCH_TRIPLET}-"
+      export ARCH="${CRAFT_TARGET_ARCH}"
+      if [ "${CRAFT_TARGET_ARCH}" = "armhf" ]; then
+        echo "Building for armhf"
+        export ARCH="arm"
+      fi
+      export DESTDIR=${CRAFT_PART_INSTALL}
+      make O=${CRAFT_PART_BUILD}/out
+      make O=${CRAFT_PART_BUILD}/out install
+    organize:
+      usr/bin/fde-setup: meta/hooks/fde-setup
+    stage:
+      - meta/
+      - usr/bin/fde-reveal-key
+    prime:
+      - meta/
+
 build-packages:
     - dpkg-dev
     - android-tools-mkbootimg
@@ -159,6 +209,14 @@ build-packages:
     - wget
     - gcc-aarch64-linux-gnu
     - linux-libc-dev
+    - gettext
+    - libblkid-dev:arm64
+    - libcryptsetup-dev:arm64
+    - libdevmapper-dev:arm64
+    - libjson-c-dev:arm64
+    - libpopt-dev:arm64
+    - libssh-dev:arm64
+    - uuid-dev:arm64
 
 package-repositories:
     - type: apt
