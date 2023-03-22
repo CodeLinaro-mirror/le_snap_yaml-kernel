@@ -19,7 +19,6 @@ parts:
   kernel:
     after:
       - firmware
-      - cryptsetup
       - fde-hooks
     plugin: kernel
     source: https://git.launchpad.net/~ubuntu-cervinia/+git/linux-kernel
@@ -41,9 +40,7 @@ parts:
       - firmware/ubuntufde*.mbn
     kernel-initrd-addons:
       - usr/bin/fde-reveal-key
-      - usr/sbin/cryptsetup*
       - usr/lib/${CRAFT_ARCH_TRIPLET}/libbase.so*
-      - usr/lib/${CRAFT_ARCH_TRIPLET}/libcryptsetup.so*
       - usr/lib/${CRAFT_ARCH_TRIPLET}/libdmabufheap.so*
       - usr/lib/${CRAFT_ARCH_TRIPLET}/liblog.so*
       - usr/lib/${CRAFT_ARCH_TRIPLET}/libQseeComApi.so*
@@ -167,17 +164,6 @@ parts:
       dd if=${BOOT_IMG}.sig of=${BOOT_IMG}.sig.padded conv=notrunc
       cat ${CRAFT_STAGE}/${BOOT_IMG}.nonsecure ${BOOT_IMG}.sig.padded > ${CRAFT_PART_INSTALL}/${BOOT_IMG}
 
-  cryptsetup:
-    plugin: nil
-    stage-packages:
-      - cryptsetup-bin:${CRAFT_TARGET_ARCH}
-      - libcryptsetup12:${CRAFT_TARGET_ARCH}
-    organize:
-      lib/:  usr/lib/
-      sbin/: usr/sbin/
-    prime:
-      - -"*"
-
   # this part if optional, it enables FDE functionality
   fde-hooks:
     plugin: dump
@@ -228,13 +214,3 @@ build-packages:
       - gcc-aarch64-linux-gnu
     - on arm64:
       - gcc
-
-package-repositories:
-  - type: apt
-#     ppa: ubuntu-security/fde-ice
-    architectures: [arm64]
-    components: [main]
-    suites:
-      - jammy
-    key-id: 010617AAB10A1F0D90CD3E0C68EB41BCD9324F71
-    url: https://ppa.launchpadcontent.net/ubuntu-security/fde-ice/ubuntu
