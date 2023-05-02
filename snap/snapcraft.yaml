@@ -49,6 +49,8 @@ parts:
       - CONFIG_SYSTEM_TRUSTED_KEYS=""
       - CONFIG_SYSTEM_REVOCATION_KEYS=""
       - CONFIG_DEBUG_INFO=n
+    build-environment:
+      - PATH: "/usr/lib/ccache:${PATH}"
     override-build: |
       craftctl default
       craftctl set version=$(dpkg-parsechangelog -l ${SNAPCRAFT_PART_SRC}/debian.iot/changelog -S version)
