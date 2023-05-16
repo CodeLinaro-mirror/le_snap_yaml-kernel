@@ -25,7 +25,7 @@ parts:
     kernel-kconfigflavour: "iot"
     source-type: git
     source-depth: 1
-    source-tag: Ubuntu-iot-5.15.0-1005.8
+    source-tag: Ubuntu-iot-5.15.0-1006.9
     kernel-with-firmware: false
     kernel-image-target: Image.gz
     kernel-enable-zfs-support: true
