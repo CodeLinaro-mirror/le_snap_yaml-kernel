@@ -198,6 +198,19 @@ parts:
       - meta/hooks/fde-setup
       - usr/lib/
 
+hooks:
+  fde-setup:
+    plugs:
+    - tee
+    - dma-heap-qseecom
+    - dma-heap-qseecom-ta
+
+plugs:
+  dma-heap-qseecom:
+    interface: custom-device
+  dma-heap-qseecom-ta:
+    interface: custom-device
+
 build-packages:
     - android-tools-mkbootimg
     - bison
