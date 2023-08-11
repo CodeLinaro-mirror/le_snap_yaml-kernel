@@ -40,11 +40,10 @@ parts:
       - firmware/ubuntufde*.mbn
     kernel-initrd-addons:
       - usr/bin/fde-reveal-key
-      - usr/lib/${CRAFT_ARCH_TRIPLET}/libbase.so*
-      - usr/lib/${CRAFT_ARCH_TRIPLET}/libdmabufheap.so*
-      - usr/lib/${CRAFT_ARCH_TRIPLET}/liblog.so*
-      - usr/lib/${CRAFT_ARCH_TRIPLET}/libQseeComApi.so*
-      - usr/lib/${CRAFT_ARCH_TRIPLET}/libstdc*
+      - usr/bin/fde-setup
+      - usr/bin/qseecomd
+      - usr/lib/${CRAFT_ARCH_TRIPLET}/lib*so*
+      - usr/lib/systemd
     kernel-kconfigs:
       - CONFIG_DEBUG_INFO=n
       - CONFIG_PPS_CLIENT_GPIO=y
@@ -176,16 +175,18 @@ parts:
       # allow custom source definition
       if [ -n "${SNAPDRAGON_KERNEL_FDE_HOOK_BUNDLE:-}" ]; then
         if [ -d ${SNAPDRAGON_KERNEL_FDE_HOOK_BUNDLE} ]; then
-          cp -r ${SNAPDRAGON_KERNEL_FDE_HOOK_BUNDLE}/* ${SNAPCRAFT_PART_SRC}
+          cp -r ${SNAPDRAGON_KERNEL_FDE_HOOK_BUNDLE}/* ${CRAFT_PART_SRC}
         else
-          git clone --depth 1 ${SNAPDRAGON_KERNEL_FDE_HOOK_BUNDLE} ${SNAPCRAFT_PART_SRC}
+          git clone --depth 1 ${SNAPDRAGON_KERNEL_FDE_HOOK_BUNDLE} ${CRAFT_PART_SRC}
         fi
+        mkdir -p ${CRAFT_PART_SRC}/meta/hooks
+        mv ${CRAFT_PART_SRC}/usr/bin/fde-setup ${CRAFT_PART_SRC}/meta/hooks/fde-setup
+        ln -s fde-reveal-key  ${CRAFT_PART_SRC}/usr/bin/fde-setup
       else
         echo "Missing env SNAPDRAGON_KERNEL_FDE_HOOK_BUNDLE, FDE functionality won't be included"
       fi
     organize:
       lib/firmware/: firmware/
-      usr/bin/fde-setup: meta/hooks/fde-setup
     stage:
       # clean any test bins from reference build
       - meta/hooks/fde-setup
@@ -193,10 +194,16 @@ parts:
       - usr
       - -usr/bin/snapctl
       - -usr/bin/test-fde-setup-reveal
+      - -usr/lib/${CRAFT_ARCH_TRIPLET}/libicudata*
+      - -usr/lib/${CRAFT_ARCH_TRIPLET}/pkgconfig
     prime:
       - firmware
       - meta/hooks/fde-setup
-      - usr/lib/
+      - usr/lib/${CRAFT_ARCH_TRIPLET}/libbase.so*
+      - usr/lib/${CRAFT_ARCH_TRIPLET}/libdmabufheap.so*
+      - usr/lib/${CRAFT_ARCH_TRIPLET}/liblog.so*
+      - usr/lib/${CRAFT_ARCH_TRIPLET}/libQseeComApi.so*
+      - usr/lib/${CRAFT_ARCH_TRIPLET}/libstdc*
 
 hooks:
   fde-setup:
