@@ -12,6 +12,9 @@ architectures:
 
 build-base: core22
 
+assumes:
+  - snapd2.60
+
 environment:
   LD_LIBRARY_PATH: :$SNAP/usr/lib/${CRAFT_ARCH_TRIPLET}
 
