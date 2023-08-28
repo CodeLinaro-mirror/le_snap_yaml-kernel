@@ -202,8 +202,11 @@ hooks:
   fde-setup:
     plugs:
     - tee
+    - ion-memory-control
     - dma-heap-qseecom
     - dma-heap-qseecom-ta
+    - scsi-generic
+    - hardware-observe
 
 plugs:
   dma-heap-qseecom:
