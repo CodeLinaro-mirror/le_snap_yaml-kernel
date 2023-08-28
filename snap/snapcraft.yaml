@@ -22,10 +22,10 @@ parts:
       - fde-hooks
     plugin: kernel
     source: https://git.launchpad.net/~ubuntu-cervinia/+git/linux-kernel
-    kernel-kconfigflavour: "iot"
+    kernel-kconfigflavour: "capilano"
     source-type: git
     source-depth: 1
-    source-tag: Ubuntu-iot-5.15.0-1008.11
+    source-tag: Ubuntu-capilano-5.15.0-1003.6
     kernel-with-firmware: false
     kernel-image-target: Image.gz
     kernel-enable-zfs-support: true
@@ -52,7 +52,7 @@ parts:
       - PATH: "/usr/lib/ccache:${PATH}"
     override-build: |
       craftctl default
-      craftctl set version=$(dpkg-parsechangelog -l ${SNAPCRAFT_PART_SRC}/debian.iot/changelog -S version)
+      craftctl set version=$(dpkg-parsechangelog -l ${SNAPCRAFT_PART_SRC}/debian.capilano/changelog -S version)
     override-prime: |
       craftctl default
       ${CRAFT_STAGE}/trim-firmware ${CRAFT_PRIME}
