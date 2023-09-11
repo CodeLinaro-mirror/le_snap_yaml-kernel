@@ -28,7 +28,7 @@ parts:
     kernel-kconfigflavour: "capilano"
     source-type: git
     source-depth: 1
-    source-tag: Ubuntu-capilano-5.15.0-1003.6
+    source-tag: Ubuntu-capilano-5.15.0-1005.9
     kernel-with-firmware: false
     kernel-image-target: Image.gz
     kernel-enable-zfs-support: true
@@ -91,7 +91,7 @@ parts:
         --kernel_offset 0x8000 \
         --ramdisk_offset 0x1000000 \
         --tags_offset 0x100 \
-        --cmdline 'console=tty0 console=ttyMSM0,115200n8 clk_ignore_unused pd_ignore_unused'
+        --cmdline 'console=tty0 console=ttyMSM0,115200n8 clk_ignore_unused pd_ignore_unused stmmac.phyaddr=4 msm-reset.download_mode=0'
     prime:
       - boot.img
 
